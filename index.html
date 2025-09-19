@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<title>Calendario de Horas Responsivo</title>
+<style>
+  body { font-family: sans-serif; margin:20px; background:#f9fafb; }
+  
+  /* Encabezado HOY */
+  .header { text-align:center; margin-bottom:20px; }
+  .header .today { font-weight:bold; font-size:24px; }
+  .header .dayName { font-size:18px; color:#374151; }
+  .header .fullDate { font-size:16px; color:#6b7280; }
+
+  /* Botonera de colores */
+  .toolbar { display:flex; gap:10px; margin-bottom:15px; flex-wrap:wrap; }
+  .tool-btn {
+    display:flex; align-items:center; gap:6px;
+    padding:6px 12px; border-radius:6px; border:1px solid #ccc;
+    background:#fff; cursor:pointer; font-size:14px;
+    box-shadow:0 1px 3px rgba(0,0,0,0.1);
+  }
+  .tool-btn span {
+    width:16px; height:16px; border-radius:50%; display:inline-block;
+  }
+  .tool-btn.blue   span { background:#3b82f6; }
+  .tool-btn.green  span { background:#22c55e; }
+  .tool-btn.red    span { background:#ef4444; }
+  .tool-btn.yellow span { background:#eab308; }
+  .tool-btn.gray   span { background:#9ca3af; } /* Descanso */
+  .tool-btn.white  span { background:#fff; border:1px solid #ccc; }
+
+  /* Calendario */
+  .calendar-grid {
+    display:grid; grid-template-columns:repeat(6, 1fr); gap:10px;
+  }
+  @media (max-width:1024px){ .calendar-grid { grid-template-columns:repeat(3,1fr); } }
+  @media (max-width:768px){ .calendar-grid { grid-template-columns:repeat(3,1fr); } }
+
+  .cell {
+    background:#fff; border:1px solid #d1d5db; border-radius:6px;
+    min-height:100px; display:flex; flex-direction:column;
+    cursor:pointer; user-select:none;
+  }
+  .hour { font-weight:700; font-size:12px; padding:4px 6px; border-bottom:1px solid #eee; background:#f3f4f6; }
+  .content { flex:1; padding:6px; outline:none; font-size:13px; }
+
+  /* Colores aplicables */
+  .cell.blue   { background:#dbeafe; border-color:#2563eb; }
+  .cell.green  { background:#dcfce7; border-color:#16a34a; }
+  .cell.red    { background:#fee2e2; border-color:#dc2626; }
+  .cell.yellow { background:#fef9c3; border-color:#ca8a04; }
+  .cell.gray   { background:#e5e7eb; border-color:#6b7280; } /* Descanso */
+
+  /* Contador y resumen */
+  #counter { margin-top:20px; font-weight:bold; font-size:14px; }
+  #summary { margin-top:10px; display:flex; gap:10px; flex-wrap:wrap; }
+</style>
+</head>
+<body>
+
+<!-- Encabezado HOY -->
+<div class="header">
+  <div class="today">HOY</div>
+  <div id="dayName" class="dayName"></div>
+  <div id="fullDate" class="fullDate"></div>
+</div>
+
+<!-- Botonera -->
+<div class="toolbar">
+  <button class="tool-btn blue" data-color="blue"><span></span> Estudio</button>
+  <button class="tool-btn green" data-color="green"><span></span> Trabajo</button>
+  <button class="tool-btn red" data-color="red"><span></span> Personal</button>
+  <button class="tool-btn yellow" data-color="yellow"><span></span> Ocio</button>
+  <button class="tool-btn gray" data-color="gray"><span></span> Descanso</button>
+  <button class="tool-btn white" data-color="white"><span></span> Sin color</button>
+</div>
+
+<!-- Calendario -->
+<div class="calendar-grid" id="grid"></div>
+
+<!-- Contador -->
+<div id="counter"></div>
+
+<!-- Resumen simplificado -->
+<div id="summary"></div>
+
+<script>
+const START = 6;
+const STORAGE_KEY = "calendario_horas_final";
+const COLORS = ["blue","green","red","yellow","white","gray"];
+let activeColor = "blue";
+let isPainting = false;
+const grid = document.getElementById("grid");
+
+// Funciones de fecha
+function pad(n){ return String(n).padStart(2,"0"); }
+function hourLabel(i){ const h1=(START+i)%24; const h2=(START+i+1)%24; return `${pad(h1)}:00 - ${pad(h2)}:00`; }
+
+function updateDateHeader(){
+  const today = new Date();
+  const days = ["domingo","lunes","martes","miércoles","jueves","viernes","sábado"];
+  const dayName = days[today.getDay()];
+  const dateStr = `${pad(today.getDate())}/${pad(today.getMonth()+1)}/${today.getFullYear()}`;
+  document.getElementById("dayName").innerText = dayName;
+  document.getElementById("fullDate").innerText = dateStr;
+}
+
+// Construir grilla
+function buildGrid(){
+  grid.innerHTML="";
+  const saved = JSON.parse(localStorage.getItem(STORAGE_KEY)) || {};
+
+  for(let i=0;i<24;i++){
+    const cell = document.createElement("div");
+    cell.className="cell"; cell.dataset.index=i;
+
+    const head = document.createElement("div"); head.className="hour"; head.textContent=hourLabel(i);
+    const content = document.createElement("div"); content.className="content"; content.contentEditable="true";
+
+    if(saved[i]){
+      content.innerText = saved[i].text || "";
+      if(saved[i].color && saved[i].color !== "white"){ cell.classList.add(saved[i].color); }
+    }
+
+    content.addEventListener("input", save);
+
+    // mouse events
+    cell.addEventListener("mousedown", ()=>{ applyColor(cell); isPainting=true; });
+    cell.addEventListener("mouseenter", ()=>{ if(isPainting) applyColor(cell); });
+
+    // touch events
+    cell.addEventListener("touchstart",(e)=>{ applyColor(cell); isPainting=true; e.preventDefault();},{passive:false});
+    cell.addEventListener("touchmove",(e)=>{
+      if(isPainting){
+        const touch = e.touches[0];
+        const element = document.elementFromPoint(touch.clientX,touch.clientY);
+        if(element && element.classList.contains("cell")) applyColor(element);
+      }
+      e.preventDefault();
+    },{passive:false});
+
+    cell.appendChild(head);
+    cell.appendChild(content);
+    grid.appendChild(cell);
+  }
+
+  document.addEventListener("mouseup", ()=>{ isPainting=false; });
+  document.addEventListener("touchend", ()=>{ isPainting=false; });
+}
+
+// Colorear celda
+function applyColor(cell){
+  COLORS.forEach(c=>cell.classList.remove(c));
+  if(activeColor!=="white") cell.classList.add(activeColor);
+  save();
+  updateCounter();
+  updateSummary();
+}
+
+// Guardar datos
+function save(){
+  const data={};
+  document.querySelectorAll(".cell").forEach(cell=>{
+    const idx=cell.dataset.index;
+    const text=cell.querySelector(".content").innerText;
+    const color=COLORS.find(c=>cell.classList.contains(c))||"white";
+    data[idx]={text,color};
+  });
+  localStorage.setItem(STORAGE_KEY,JSON.stringify(data));
+  updateCounter();
+  updateSummary();
+}
+
+// Seleccionar color con botones
+document.querySelectorAll(".tool-btn").forEach(btn=>{
+  btn.addEventListener("click",()=>{
+    activeColor=btn.dataset.color;
+    document.querySelectorAll(".tool-btn").forEach(b=>b.style.outline="none");
+    btn.style.outline="3px solid #000";
+  });
+});
+
+// Contador de horas
+function updateCounter(){
+  const counts={ blue:0, green:0, red:0, yellow:0, gray:0 };
+  document.querySelectorAll(".cell").forEach(cell=>{
+    COLORS.forEach(c=>{ if(cell.classList.contains(c)) counts[c]++; });
+  });
+
+//   a ver si comento abajooooo
+
+
+//   const text=`Horas por categoría: Azul (Estudio)=${counts.blue}h | Verde (Trabajo)=${counts.green}h | Rojo (Personal)=${counts.red}h | Amarillo (Ocio)=${counts.yellow}h | Gris (Descanso)=${counts.gray}h`;
+//   document.getElementById("counter").innerText=text;
+
+
+}
+
+// Resumen simplificado en recuadros
+function updateSummary(){
+  const summaryDiv = document.getElementById("summary");
+  summaryDiv.innerHTML = ""; // limpiar
+
+  const counts = { blue:0, green:0, red:0, yellow:0, gray:0 };
+  document.querySelectorAll(".cell").forEach(cell=>{
+    COLORS.forEach(c=>{ if(cell.classList.contains(c)) counts[c]++; });
+  });
+
+  const colorNames = { blue:"Estudio", green:"Trabajo", red:"Personal", yellow:"Ocio", gray:"Descanso" };
+  const colorValues = { blue:"#3b82f6", green:"#22c55e", red:"#ef4444", yellow:"#eab308", gray:"#9ca3af" };
+
+  for(const c of Object.keys(counts)){
+    if(counts[c]>0){
+      const box = document.createElement("div");
+      box.style.background = colorValues[c];
+      box.style.color = "#fff";
+      box.style.padding = "8px 12px";
+      box.style.borderRadius = "8px";
+      box.style.fontWeight = "bold";
+      box.textContent = `${colorNames[c]} = ${counts[c]}h`;
+      summaryDiv.appendChild(box);
+    }
+  }
+}
+
+// Inicializar
+updateDateHeader();
+buildGrid();
+updateCounter();
+updateSummary();
+</script>
+
+</body>
+</html>
